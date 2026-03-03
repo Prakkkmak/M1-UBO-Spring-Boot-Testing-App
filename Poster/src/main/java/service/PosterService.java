@@ -1,57 +1,96 @@
 package service;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
-
+import org.bson.Document;
+import org.bson.types.ObjectId;
+import com.mongodb.ConnectionString;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import static com.mongodb.client.model.Filters.eq;
 import donnees.Poster;
 
 public class PosterService {
 
-	// Simulation de base de données en mémoire
-	private Map<String, Poster> database = new ConcurrentHashMap<>();
+    private MongoCollection<Document> postersCollection;
+    private MongoClient mongoClient;
 
-	public PosterService() {
-		// Données de test
-		Poster p1 = new Poster("1", "Star Wars - A New Hope", "Poster classique 1977", LocalDate.of(1977, 5, 25),
-				"movie1");
-		Poster p2 = new Poster("2", "Empire Strikes Back", "Poster Hoth", LocalDate.of(1980, 5, 21), "movie1");
-		database.put(p1.getIdPoster(), p1);
-		database.put(p2.getIdPoster(), p2);
-	}
+    public PosterService() {
+        this.connexionMongo();
+    }
 
-	// Récupérer un poster par ID
-	public Poster findById(String idPoster) {
-		return database.get(idPoster);
-	}
+    private void connexionMongo() {
+        // À remplacer par votre adresse MongoDB
+        ConnectionString connectionString = new ConnectionString("mongodb://localhost:27017");
+        mongoClient = MongoClients.create(connectionString);
+        MongoDatabase database = mongoClient.getDatabase("posters_db");
+        postersCollection = database.getCollection("posters");
+    }
 
-	// Récupérer tous les posters d'un film spécifique
-	public List<Poster> findByMovieId(String movieId) {
-		return database.values().stream().filter(p -> movieId.equals(p.getFilmId())).collect(Collectors.toList());
-	}
+    // Récupérer un poster par ID
+    public Poster findById(String idPoster) {
+        Document doc = postersCollection.find(eq("_id", new ObjectId(idPoster))).first();
+        return doc != null ? documentToPoster(doc) : null;
+    }
 
-	// Créer un poster
-	public void create(Poster poster) {
-		if (poster.getIdPoster() == null || poster.getIdPoster().isEmpty()) {
-			throw new IllegalArgumentException("L'ID est requis");
-		}
-		database.put(poster.getIdPoster(), poster);
-	}
+    // Récupérer tous les posters d'un film spécifique
+    public List<Poster> findByMovieId(String movieId) {
+        List<Poster> posters = new ArrayList<>();
+        for (Document doc : postersCollection.find(eq("filmId", movieId))) {
+            posters.add(documentToPoster(doc));
+        }
+        return posters;
+    }
 
-	// Mettre à jour un poster
-	public boolean update(String idPoster, Poster poster) {
-		if (database.containsKey(idPoster)) {
-			poster.setIdPoster(idPoster); // Sécurité : on force l'ID de l'URL
-			database.put(idPoster, poster);
-			return true;
-		}
-		return false;
-	}
+    // Créer un poster
+    public void create(Poster poster) {
+        if (poster.getIdPoster() == null || poster.getIdPoster().isEmpty()) {
+            throw new IllegalArgumentException("L'ID est requis");
+        }
+        Document doc = posterToDocument(poster);
+        postersCollection.insertOne(doc);
+    }
 
-	// Supprimer un poster
-	public boolean delete(String idPoster) {
-		return database.remove(idPoster) != null;
-	}
+    // Mettre à jour un poster
+    public boolean update(String idPoster, Poster poster) {
+        Document doc = posterToDocument(poster);
+        var result = postersCollection.replaceOne(eq("_id", new ObjectId(idPoster)), doc);
+        return result.getModifiedCount() > 0;
+    }
+
+    // Supprimer un poster
+    public boolean delete(String idPoster) {
+        var result = postersCollection.deleteOne(eq("_id", new ObjectId(idPoster)));
+        return result.getDeletedCount() > 0;
+    }
+
+    // Convertir Document MongoDB en Poster
+    private Poster documentToPoster(Document doc) {
+        return new Poster(
+            doc.getObjectId("_id").toString(),
+            doc.getString("titre"),
+            doc.getString("description"),
+            LocalDate.parse(doc.getString("dateCreation")),
+            doc.getString("filmId")
+        );
+    }
+
+    // Convertir Poster en Document MongoDB
+    private Document posterToDocument(Poster poster) {
+        return new Document()
+            .append("titre", poster.getTitre())
+            .append("description", poster.getDescription())
+            .append("dateCreation", poster.getDatePublication().toString())
+            .append("filmId", poster.getFilmId());
+    }
+
+    // Fermer la connexion
+    public void close() {
+        if (mongoClient != null) {
+            mongoClient.close();
+        }
+    }
 }

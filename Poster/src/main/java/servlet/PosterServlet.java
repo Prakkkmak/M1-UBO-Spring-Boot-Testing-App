@@ -1,7 +1,11 @@
 package servlet;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.time.LocalDate;
+import java.util.List;
+
+import com.google.gson.Gson; // Pour convertir en JSON
 
 import donnees.Poster;
 import jakarta.servlet.ServletException;
@@ -11,131 +15,119 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import service.PosterService;
 
-import java.io.IOException;
-import java.util.List;
-
-// Ce servlet capture TOUTES les requêtes commençant par /api/
-@WebServlet(name = "AppServlet", urlPatterns = { "/api/*" })
+// @WebServlet = Décoration qui enregistre cette classe comme servlet web
+// urlPatterns = Chemin d'accès : http://localhost:8080/poster/api/posters
+@WebServlet(name = "PosterServlet", urlPatterns = { "/api/posters" })
 public class PosterServlet extends HttpServlet {
+	private static final long serialVersionUID = 1L;
 
-	/**
-	 * 
-	 */
-	private static final long serialVersionUID = -7926404763334347664L;
+	// Service pour accéder à MongoDB
 	private PosterService posterService;
-	private ObjectMapper mapper;
 
+	// Initialisation du servlet au démarrage
 	@Override
 	public void init() throws ServletException {
+		super.init();
+		// On crée une instance du service MongoDB
 		this.posterService = new PosterService();
-		this.mapper = new ObjectMapper();
-		// Module nécessaire pour gérer les LocalDate Java 8+
-		this.mapper.registerModule(new JavaTimeModule());
 	}
 
-	@Override
-	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-		String path = req.getPathInfo(); // ex: "/posters/12" ou "/movies/5/posters"
-		resp.setContentType("application/json");
-		resp.setCharacterEncoding("UTF-8");
+	// ⭐ Traite les requêtes GET 
+	protected void doGet(HttpServletRequest request, HttpServletResponse response)
+			throws ServletException, IOException {
 
-		if (path == null) {
-			resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
-			return;
-		}
+		// Configure la réponse en JSON
+		response.setContentType("application/json; charset=UTF-8");
 
-		// Cas 1: /movies/{id}/posters
-		if (path.startsWith("/movies/") && path.endsWith("/posters")) {
-			// Extraction de l'ID du film
-			String[] parts = path.split("/"); // ["", "movies", "{id}", "posters"]
-			if (parts.length == 4) {
-				String movieId = parts[2];
+		// CORS = Permet au frontend d'accéder à cette API
+		response.addHeader("Access-Control-Allow-Origin", "*"); // Autorise toutes les origines
+		response.addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+		response.addHeader("Access-Control-Allow-Headers", "Content-Type");
+
+		String operation = request.getParameter("operation"); // Récupère le paramètre "operation"
+		String json = "";
+		Gson gson = new Gson(); // Convertisseur Object → JSON
+
+		try {
+			// OPÉRATION 1 : Rechercher un poster par ID
+			if ("findById".equals(operation)) {
+				String idPoster = request.getParameter("id");
+				Poster poster = posterService.findById(idPoster);
+				json = gson.toJson(poster); // Convertit l'objet Poster en JSON
+				// Exemple de réponse : {"idPoster":"123","titre":"Avengers",...}
+			}
+
+			// OPÉRATION 2 : Récupérer tous les posters d'un film
+			else if ("findByMovieId".equals(operation)) {
+				String movieId = request.getParameter("movieId");
 				List<Poster> posters = posterService.findByMovieId(movieId);
-				mapper.writeValue(resp.getWriter(), posters);
-				return;
+				json = gson.toJson(posters); // Convertit la liste en JSON
+				// Exemple : [{"idPoster":"123",...},{"idPoster":"124",...}]
 			}
+		} catch (Exception e) {
+			// En cas d'erreur, retourne une réponse d'erreur
+			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR); // 500
+			json = gson.toJson(new ErrorResponse("Erreur: " + e.getMessage()));
 		}
 
-		// Cas 2: /posters/{id_poster}
-		if (path.startsWith("/posters/")) {
-			String posterId = path.substring("/posters/".length());
-			Poster poster = posterService.findById(posterId);
-
-			if (poster != null) {
-				mapper.writeValue(resp.getWriter(), poster);
-			} else {
-				resp.sendError(HttpServletResponse.SC_NOT_FOUND, "Poster non trouvé");
-			}
-			return;
-		}
-
-		resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "URL invalide");
+		// Écrit la réponse JSON dans la réponse HTTP
+		PrintWriter out = response.getWriter();
+		out.write(json);
+		out.close();
 	}
 
-	@Override
-	protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-		String path = req.getPathInfo();
+	// ⭐ Traite les requêtes POST 
+	protected void doPost(HttpServletRequest request, HttpServletResponse response)
+			throws ServletException, IOException {
+		response.setContentType("application/json; charset=UTF-8");
+		response.addHeader("Access-Control-Allow-Origin", "*");
 
-		// Cas: /posters (Création)
-		if ("/posters".equals(path) || "/posters/".equals(path)) {
-			try {
-				// Conversion JSON -> Objet Java
-				Poster newPoster = mapper.readValue(req.getReader(), Poster.class);
-				posterService.create(newPoster);
+		try {
+			// Récupère les paramètres du formulaire POST
+			String title = request.getParameter("titre");
+			String description = request.getParameter("description");
+			String filmId = request.getParameter("filmId");
 
-				resp.setStatus(HttpServletResponse.SC_CREATED);
-				resp.getWriter().write("{\"message\": \"Poster créé avec succès\"}");
-			} catch (Exception e) {
-				resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Données invalides");
-			}
-		} else {
-			resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
-		}
-	}
+			// Crée un nouvel objet Poster
+			Poster poster = new Poster(null, // L'ID sera généré par MongoDB
+					title, description, LocalDate.now(), // Date actuelle
+					filmId);
 
-	@Override
-	protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-		String path = req.getPathInfo();
+			// Sauvegarde dans MongoDB
+			posterService.create(poster);
 
-		// Cas: /posters/{id_poster}
-		if (path != null && path.startsWith("/posters/")) {
-			String posterId = path.substring("/posters/".length());
-
-			try {
-				Poster posterToUpdate = mapper.readValue(req.getReader(), Poster.class);
-				boolean updated = posterService.update(posterId, posterToUpdate);
-
-				if (updated) {
-					resp.setStatus(HttpServletResponse.SC_OK);
-					resp.getWriter().write("{\"message\": \"Poster mis à jour\"}");
-				} else {
-					resp.sendError(HttpServletResponse.SC_NOT_FOUND, "Poster non trouvé");
-				}
-			} catch (Exception e) {
-				resp.sendError(HttpServletResponse.SC_BAD_REQUEST, "Données invalides");
-			}
-		} else {
-			resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
+			// Retourne une réponse de succès
+			response.setStatus(HttpServletResponse.SC_CREATED); // Code 201
+			PrintWriter out = response.getWriter();
+			out.write(new Gson().toJson(new SuccessResponse("Poster créé avec succès")));
+			out.close();
+		} catch (Exception e) {
+			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR); // 500
 		}
 	}
 
+	// Appelé quand le serveur arrête le servlet
 	@Override
-	protected void doDelete(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-		String path = req.getPathInfo();
+	public void destroy() {
+		super.destroy();
+		// Ferme la connexion MongoDB pour libérer les ressources
+		posterService.close();
+	}
 
-		// Cas: /posters/{id_poster}
-		if (path != null && path.startsWith("/posters/")) {
-			String posterId = path.substring("/posters/".length());
-			boolean deleted = posterService.delete(posterId);
+	// Classes utilitaires pour les messages d'erreur/succès
+	private static class ErrorResponse {
+		String error;
 
-			if (deleted) {
-				resp.setStatus(HttpServletResponse.SC_OK);
-				resp.getWriter().write("{\"message\": \"Poster supprimé\"}");
-			} else {
-				resp.sendError(HttpServletResponse.SC_NOT_FOUND, "Poster non trouvé");
-			}
-		} else {
-			resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
+		ErrorResponse(String error) {
+			this.error = error;
+		}
+	}
+
+	private static class SuccessResponse {
+		String message;
+
+		SuccessResponse(String message) {
+			this.message = message;
 		}
 	}
 }
